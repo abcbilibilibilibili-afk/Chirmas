@@ -50,14 +50,9 @@ export const GROUND_GIFTS: GroundGiftSlot[] = [
 ];
 
 export const FLOATING_GIFTS: FloatingGiftConfig[] = [
-  { id: 101, layer: 'far', left: 19, top: 21, size: 34, duration: 9.4, delay: -1.2, driftX: 12, driftY: 16, variant: 2, toyIndex: 4 },
-  { id: 102, layer: 'far', left: 46, top: 14, size: 30, duration: 11.2, delay: -4.1, driftX: -10, driftY: 18, variant: 7, toyIndex: 8 },
   { id: 103, layer: 'far', left: 63, top: 16, size: 36, duration: 10.1, delay: -2.8, driftX: 14, driftY: 12, variant: 1, toyIndex: 11 },
   { id: 104, layer: 'far', left: 86, top: 25, size: 32, duration: 12.0, delay: -6.3, driftX: -12, driftY: 15, variant: 5, toyIndex: 15 },
-  { id: 105, layer: 'far', left: 14, top: 61, size: 30, duration: 9.8, delay: -3.5, driftX: 10, driftY: 14, variant: 9, toyIndex: 18 },
   { id: 106, layer: 'near', left: 57, top: 44, size: 42, duration: 8.6, delay: -0.9, driftX: 16, driftY: 18, variant: 0, toyIndex: 9 },
   { id: 107, layer: 'near', left: 91, top: 53, size: 40, duration: 9.2, delay: -3.1, driftX: -14, driftY: 16, variant: 4, toyIndex: 20 },
-  { id: 108, layer: 'near', left: 26, top: 68, size: 38, duration: 8.9, delay: -5.4, driftX: 12, driftY: 15, variant: 6, toyIndex: 21 },
   { id: 109, layer: 'near', left: 82, top: 12, size: 38, duration: 10.4, delay: -2.0, driftX: -12, driftY: 14, variant: 11, toyIndex: 22 },
-  { id: 110, layer: 'near', left: 41, top: 73, size: 36, duration: 9.5, delay: -4.7, driftX: 11, driftY: 13, variant: 13, toyIndex: 23 },
 ];

@@ -960,16 +960,113 @@ export function renderSpringFair(ctx: CanvasRenderingContext2D, w: number, h: nu
   drawGlow(ctx, w * 0.5, h * 0.82, w * 0.38, 'rgba(255, 118, 62, 0.28)');
 }
 
+let grainPattern: CanvasPattern | null = null;
+function getGrain(ctx: CanvasRenderingContext2D): CanvasPattern | null {
+  if (grainPattern) return grainPattern;
+  const n = document.createElement('canvas');
+  n.width = n.height = 128;
+  const nctx = n.getContext('2d')!;
+  const img = nctx.createImageData(128, 128);
+  const rnd = seeded(77);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const v = 110 + rnd() * 90;
+    img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
+    img.data[i + 3] = 255;
+  }
+  nctx.putImageData(img, 0, 0);
+  grainPattern = ctx.createPattern(n, 'repeat');
+  return grainPattern;
+}
+
+/**
+ * Painterly finishing pass: soft focus, Orton bloom, warm/cool grade,
+ * atmospheric haze, vignette and film grain.  Turns crisp vector shapes
+ * into something that sits beside the painted backdrops.
+ */
+function finishPainterly(
+  ctx: CanvasRenderingContext2D,
+  src: HTMLCanvasElement,
+  small: HTMLCanvasElement,
+  w: number,
+  h: number,
+): void {
+  // Soft focus base
+  ctx.save();
+  ctx.filter = 'blur(0.8px) saturate(1.08)';
+  ctx.drawImage(src, 0, 0, w, h);
+  ctx.restore();
+
+  // Orton bloom via a downsampled copy (cheap blur), screened on top
+  const sctx = small.getContext('2d')!;
+  sctx.clearRect(0, 0, small.width, small.height);
+  sctx.filter = 'blur(3px) brightness(1.1)';
+  sctx.drawImage(src, 0, 0, small.width, small.height);
+  sctx.filter = 'none';
+  ctx.save();
+  ctx.globalCompositeOperation = 'screen';
+  ctx.globalAlpha = 0.42;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(small, 0, 0, w, h);
+  ctx.restore();
+
+  // Colour grade: cool sky, warm ground
+  ctx.save();
+  ctx.globalCompositeOperation = 'soft-light';
+  const grade = ctx.createLinearGradient(0, 0, 0, h);
+  grade.addColorStop(0, 'rgba(40, 70, 140, 0.55)');
+  grade.addColorStop(0.55, 'rgba(120, 120, 140, 0.15)');
+  grade.addColorStop(1, 'rgba(255, 190, 120, 0.35)');
+  ctx.fillStyle = grade;
+  ctx.fillRect(0, 0, w, h);
+  ctx.restore();
+
+  // Horizon haze
+  const haze = ctx.createLinearGradient(0, h * 0.5, 0, h * 0.82);
+  haze.addColorStop(0, 'rgba(180, 205, 240, 0)');
+  haze.addColorStop(0.5, 'rgba(180, 205, 240, 0.12)');
+  haze.addColorStop(1, 'rgba(180, 205, 240, 0)');
+  ctx.fillStyle = haze;
+  ctx.fillRect(0, h * 0.5, w, h * 0.32);
+
+  // Vignette
+  const v = ctx.createRadialGradient(w * 0.5, h * 0.45, Math.min(w, h) * 0.35, w * 0.5, h * 0.5, Math.max(w, h) * 0.78);
+  v.addColorStop(0, 'rgba(2, 8, 20, 0)');
+  v.addColorStop(1, 'rgba(2, 8, 20, 0.55)');
+  ctx.fillStyle = v;
+  ctx.fillRect(0, 0, w, h);
+
+  // Film grain
+  const grain = getGrain(ctx);
+  if (grain) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'overlay';
+    ctx.globalAlpha = 0.09;
+    ctx.fillStyle = grain;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  }
+}
+
 const thumbCache = new Map<SceneId, string>();
 
 export function renderSceneThumb(id: SceneId): string {
   const cached = thumbCache.get(id);
   if (cached) return cached;
+  const W = 448;
+  const H = 280;
+  const raw = document.createElement('canvas');
+  raw.width = W;
+  raw.height = H;
+  renderSceneBackdrop(raw.getContext('2d')!, id, W, H, 2.4);
+  const small = document.createElement('canvas');
+  small.width = W / 4;
+  small.height = H / 4;
   const c = document.createElement('canvas');
   c.width = 224;
   c.height = 140;
   const ctx = c.getContext('2d')!;
-  renderSceneBackdrop(ctx, id, 224, 140, 2.4);
+  ctx.scale(0.5, 0.5);
+  finishPainterly(ctx, raw, small, W, H);
   const url = c.toDataURL('image/webp', 0.84);
   thumbCache.set(id, url);
   return url;
@@ -978,16 +1075,21 @@ export function renderSceneThumb(id: SceneId): string {
 export class ScenePainter {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
+  private raw = document.createElement('canvas');
+  private rawCtx: CanvasRenderingContext2D;
+  private small = document.createElement('canvas');
   private activeId: SceneId = 1;
   private visible = false;
   private w = 1280;
   private h = 720;
+  private lastFrame = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('2D context unavailable');
     this.ctx = ctx;
+    this.rawCtx = this.raw.getContext('2d')!;
     this.resize();
   }
 
@@ -998,19 +1100,30 @@ export class ScenePainter {
     this.canvas.width = Math.round(this.w * dpr);
     this.canvas.height = Math.round(this.h * dpr);
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.raw.width = this.canvas.width;
+    this.raw.height = this.canvas.height;
+    this.rawCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.small.width = Math.max(64, Math.round(this.w / 5));
+    this.small.height = Math.max(36, Math.round(this.h / 5));
+  }
+
+  private paint(timeSec: number): void {
+    this.rawCtx.clearRect(0, 0, this.w, this.h);
+    renderSceneBackdrop(this.rawCtx, this.activeId, this.w, this.h, timeSec);
+    finishPainterly(this.ctx, this.raw, this.small, this.w, this.h);
   }
 
   setScene(id: SceneId, isCanvas: boolean): void {
     this.activeId = id;
     this.visible = isCanvas;
     this.canvas.classList.toggle('active', isCanvas);
-    if (isCanvas) {
-      renderSceneBackdrop(this.ctx, id, this.w, this.h, performance.now() * 0.001);
-    }
+    if (isCanvas) this.paint(performance.now() * 0.001);
   }
 
   render(timeSec: number): void {
     if (!this.visible) return;
-    renderSceneBackdrop(this.ctx, this.activeId, this.w, this.h, timeSec);
+    if (timeSec - this.lastFrame < 1 / 30) return;
+    this.lastFrame = timeSec;
+    this.paint(timeSec);
   }
 }

@@ -32,12 +32,26 @@
   opacity: 1;
 }
 
+/* Film grain + soft vignette give every backdrop a unified, painted finish */
+#landscape::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0.12;
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.5 0 0 0 0 0.5 0 0 0 0 0.5 0 0 0 1.4 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
 #landscape::after {
+  z-index: 1;
   content: '';
   position: absolute;
   inset: 0;
   background:
     radial-gradient(ellipse 68% 60% at 32% 36%, rgba(4, 14, 30, 0.34) 0%, rgba(4, 14, 30, 0) 72%),
+    radial-gradient(ellipse 120% 95% at 55% 45%, rgba(2, 8, 20, 0) 55%, rgba(2, 8, 20, 0.5) 100%),
     linear-gradient(180deg, rgba(3, 10, 24, 0.42) 0%, rgba(3, 10, 24, 0.08) 38%, rgba(3, 10, 24, 0.14) 76%, rgba(2, 8, 19, 0.56) 100%);
   pointer-events: none;
 }
@@ -98,7 +112,7 @@
   position: absolute;
   inset: -45%;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(255, 224, 152, 0.34) 0%, rgba(255, 224, 152, 0) 68%);
+  background: radial-gradient(circle, rgba(255, 224, 152, 0.2) 0%, rgba(255, 224, 152, 0) 64%);
   pointer-events: none;
 }
 

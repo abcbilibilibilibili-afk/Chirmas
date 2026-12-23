@@ -47,99 +47,407 @@ const PALETTE_SWATCHES: Record<GiftPalette, Array<{ box: string; side: string; r
   ],
 };
 
+/* ------------------------------------------------------------------ */
+/* Colour helpers                                                       */
+/* ------------------------------------------------------------------ */
+
+function hexToRgb(hex: string): [number, number, number] {
+  const h = hex.replace('#', '');
+  const n = parseInt(h.length === 3 ? h.split('').map((c) => c + c).join('') : h, 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+/** Mix a hex colour toward white (amt > 0) or black (amt < 0). */
+function shade(hex: string, amt: number, alpha = 1): string {
+  const [r, g, b] = hexToRgb(hex);
+  const t = amt < 0 ? 0 : 255;
+  const p = Math.abs(amt);
+  const mix = (c: number) => Math.round(c + (t - c) * p);
+  return `rgba(${mix(r)}, ${mix(g)}, ${mix(b)}, ${alpha})`;
+}
+
+type Pattern = 'stripe' | 'dots' | 'plain' | 'stars' | 'check' | 'flakes';
+const PATTERNS: Pattern[] = ['stripe', 'dots', 'plain', 'flakes', 'check', 'stars', 'plain'];
+
+/** Paints a wrapping-paper motif in local face coordinates (0..fw, 0..fh). */
+function paintPattern(ctx: CanvasRenderingContext2D, kind: Pattern, fw: number, fh: number, color: string): void {
+  ctx.fillStyle = color;
+  ctx.strokeStyle = color;
+  switch (kind) {
+    case 'stripe': {
+      ctx.lineWidth = 7;
+      for (let x = -fh; x < fw + fh; x += 19) {
+        ctx.beginPath();
+        ctx.moveTo(x, fh + 4);
+        ctx.lineTo(x + fh, -4);
+        ctx.stroke();
+      }
+      break;
+    }
+    case 'dots': {
+      for (let y = 6, row = 0; y < fh + 8; y += 15, row++) {
+        for (let x = row % 2 ? 4 : 11.5; x < fw + 8; x += 15) {
+          ctx.beginPath();
+          ctx.arc(x, y, 3.1, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      break;
+    }
+    case 'check': {
+      ctx.globalAlpha *= 0.7;
+      for (let x = 0; x < fw; x += 22) ctx.fillRect(x, 0, 9, fh);
+      for (let y = 0; y < fh; y += 22) ctx.fillRect(0, y, fw, 9);
+      break;
+    }
+    case 'stars': {
+      for (let y = 9, row = 0; y < fh + 10; y += 22, row++) {
+        for (let x = row % 2 ? 6 : 17; x < fw + 10; x += 22) {
+          ctx.beginPath();
+          for (let i = 0; i < 10; i++) {
+            const r = i % 2 === 0 ? 5.2 : 2.2;
+            const a = (i / 10) * Math.PI * 2 - Math.PI / 2;
+            ctx.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r);
+          }
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+      break;
+    }
+    case 'flakes': {
+      ctx.lineWidth = 1.6;
+      ctx.lineCap = 'round';
+      for (let y = 10, row = 0; y < fh + 12; y += 24, row++) {
+        for (let x = row % 2 ? 8 : 20; x < fw + 12; x += 24) {
+          for (let i = 0; i < 3; i++) {
+            const a = (i / 3) * Math.PI;
+            ctx.beginPath();
+            ctx.moveTo(x - Math.cos(a) * 6, y - Math.sin(a) * 6);
+            ctx.lineTo(x + Math.cos(a) * 6, y + Math.sin(a) * 6);
+            ctx.stroke();
+          }
+        }
+      }
+      break;
+    }
+    case 'plain':
+    default: {
+      // Fine velvet weave
+      ctx.globalAlpha *= 0.35;
+      for (let y = 0; y < fh; y += 3) ctx.fillRect(0, y, fw, 1);
+      break;
+    }
+  }
+}
+
+function poly(ctx: CanvasRenderingContext2D, pts: Array<[number, number]>): void {
+  ctx.beginPath();
+  pts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+  ctx.closePath();
+}
+
+/** Satin band gradient across a direction vector — dark edges, bright core. */
+function satin(ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number, base: string): CanvasGradient {
+  const g = ctx.createLinearGradient(x0, y0, x1, y1);
+  g.addColorStop(0, shade(base, -0.38));
+  g.addColorStop(0.28, shade(base, 0.05));
+  g.addColorStop(0.5, shade(base, 0.42));
+  g.addColorStop(0.72, shade(base, 0.02));
+  g.addColorStop(1, shade(base, -0.42));
+  return g;
+}
+
+/**
+ * Hand-shaded three-quarter gift box: lidded box with wrapping-paper
+ * pattern on three faces, satin ribbons with specular core and a
+ * double-loop bow with tails.  Rendered at 192px for crisp retina output.
+ */
 export function drawGiftBox(canvas: HTMLCanvasElement, palette: GiftPalette, variant: number): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
-  const w = 96;
-  const h = 96;
-  canvas.width = w;
-  canvas.height = h;
-  ctx.clearRect(0, 0, w, h);
+  const S = 192;
+  canvas.width = S;
+  canvas.height = S;
+  ctx.clearRect(0, 0, S, S);
 
   const list = PALETTE_SWATCHES[palette];
   const sw = list[variant % list.length];
+  const pattern = PATTERNS[(variant * 3 + 1) % PATTERNS.length];
+  const tall = variant % 3 === 1;
 
-  // Ground shadow
-  ctx.fillStyle = 'rgba(0,0,0,0.28)';
+  // Geometry ----------------------------------------------------------
+  const fx = 30; // front-left x
+  const fw = 100; // front width
+  const dx = 30; // depth offset x
+  const dy = -18; // depth offset y
+  const bodyTop = tall ? 86 : 100;
+  const bodyBot = 170;
+  const lidH = 22;
+  const lidOver = 4;
+  const lidTop = bodyTop - lidH + 6;
+  const lx = fx - lidOver;
+  const lw = fw + lidOver * 2;
+  const [pr, pg, pb] = hexToRgb(sw.box);
+  const isLight = pr * 0.299 + pg * 0.587 + pb * 0.114 > 170;
+  const patCol = isLight ? shade(sw.ribbon, 0, 0.42) : shade(sw.box, 0.3, 0.5);
+
+  // Soft contact shadow -----------------------------------------------
+  const sh = ctx.createRadialGradient(98, 170, 4, 98, 170, 86);
+  sh.addColorStop(0, 'rgba(0, 0, 0, 0.5)');
+  sh.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = sh;
   ctx.beginPath();
-  ctx.ellipse(48, 84, 32, 7, 0, 0, Math.PI * 2);
+  ctx.ellipse(98, 168, 86, 16, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Main front face
-  const bx = 18;
-  const by = 38;
-  const bw = 54;
-  const bh = 44;
-  ctx.fillStyle = sw.box;
-  ctx.beginPath();
-  ctx.roundRect(bx, by, bw, bh, 4);
+  // Body front ----------------------------------------------------------
+  const front: Array<[number, number]> = [
+    [fx, bodyTop], [fx + fw, bodyTop], [fx + fw, bodyBot], [fx, bodyBot],
+  ];
+  let g = ctx.createLinearGradient(fx, bodyTop, fx + fw, bodyBot);
+  g.addColorStop(0, shade(sw.box, 0.12));
+  g.addColorStop(0.55, sw.box);
+  g.addColorStop(1, shade(sw.box, -0.22));
+  ctx.fillStyle = g;
+  poly(ctx, front);
   ctx.fill();
-
-  // Right perspective bevel face
-  ctx.fillStyle = sw.side;
-  ctx.beginPath();
-  ctx.moveTo(bx + bw, by);
-  ctx.lineTo(bx + bw + 10, by - 7);
-  ctx.lineTo(bx + bw + 10, by + bh - 7);
-  ctx.lineTo(bx + bw, by + bh);
-  ctx.closePath();
-  ctx.fill();
-
-  // Diagonal shimmer stripe pattern
   ctx.save();
-  ctx.beginPath();
-  ctx.roundRect(bx, by, bw, bh, 4);
+  poly(ctx, front);
   ctx.clip();
-  ctx.fillStyle = 'rgba(255,255,255,0.08)';
-  for (let i = -2; i < 6; i++) {
-    ctx.fillRect(bx + i * 16, by, 6, bh);
-  }
+  ctx.translate(fx, bodyTop);
+  paintPattern(ctx, pattern, fw, bodyBot - bodyTop, patCol);
   ctx.restore();
 
-  // Overhanging lid
-  ctx.fillStyle = sw.box;
-  ctx.beginPath();
-  ctx.roundRect(bx - 3, by - 10, bw + 6, 14, 3);
+  // Body side -----------------------------------------------------------
+  const side: Array<[number, number]> = [
+    [fx + fw, bodyTop], [fx + fw + dx, bodyTop + dy], [fx + fw + dx, bodyBot + dy], [fx + fw, bodyBot],
+  ];
+  g = ctx.createLinearGradient(fx + fw, 0, fx + fw + dx, 0);
+  g.addColorStop(0, shade(sw.side, 0.06));
+  g.addColorStop(1, shade(sw.side, -0.3));
+  ctx.fillStyle = g;
+  poly(ctx, side);
   ctx.fill();
-  ctx.fillStyle = sw.side;
-  ctx.beginPath();
-  ctx.moveTo(bx + bw + 3, by - 10);
-  ctx.lineTo(bx + bw + 13, by - 17);
-  ctx.lineTo(bx + bw + 13, by - 3);
-  ctx.lineTo(bx + bw + 3, by + 4);
-  ctx.closePath();
+  ctx.save();
+  poly(ctx, side);
+  ctx.clip();
+  ctx.transform(1, dy / dx, 0, 1, fx + fw, bodyTop);
+  ctx.globalAlpha = 0.7;
+  paintPattern(ctx, pattern, dx, bodyBot - bodyTop + 20, shade(sw.side, 0.18, 0.5));
+  ctx.restore();
+
+  // Ambient occlusion under lid
+  g = ctx.createLinearGradient(0, bodyTop, 0, bodyTop + 22);
+  g.addColorStop(0, 'rgba(0,0,0,0.42)');
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(fx, bodyTop, fw, 22);
+  ctx.save();
+  poly(ctx, side);
+  ctx.clip();
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  poly(ctx, [[fx + fw, bodyTop], [fx + fw + dx, bodyTop + dy], [fx + fw + dx, bodyTop + dy + 14], [fx + fw, bodyTop + 14]]);
   ctx.fill();
-  ctx.fillStyle = 'rgba(255,255,255,0.22)';
-  ctx.beginPath();
-  ctx.moveTo(bx - 3, by - 10);
-  ctx.lineTo(bx + 7, by - 17);
-  ctx.lineTo(bx + bw + 13, by - 17);
-  ctx.lineTo(bx + bw + 3, by - 10);
-  ctx.closePath();
+  ctx.restore();
+
+  // Body vertical ribbon (front) + side ribbon --------------------------
+  const rw = 17;
+  const rcx = fx + fw / 2;
+  ctx.fillStyle = satin(ctx, rcx - rw / 2, 0, rcx + rw / 2, 0, sw.ribbon);
+  ctx.fillRect(rcx - rw / 2, bodyTop, rw, bodyBot - bodyTop);
+  const sideMid = 0.5;
+  const sx0 = fx + fw + dx * sideMid - 6;
+  ctx.save();
+  poly(ctx, side);
+  ctx.clip();
+  ctx.fillStyle = satin(ctx, sx0, 0, sx0 + 12, 0, shade(sw.ribbon, -0.18));
+  poly(ctx, [
+    [sx0, bodyTop + dy * sideMid - 4], [sx0 + 12, bodyTop + dy * sideMid - 11],
+    [sx0 + 12, bodyBot + dy * sideMid - 6], [sx0, bodyBot + dy * sideMid + 2],
+  ]);
+  ctx.fill();
+  ctx.restore();
+
+  // Lid -----------------------------------------------------------------
+  const lidFront: Array<[number, number]> = [[lx, lidTop], [lx + lw, lidTop], [lx + lw, lidTop + lidH], [lx, lidTop + lidH]];
+  const lidSide: Array<[number, number]> = [
+    [lx + lw, lidTop], [lx + lw + dx, lidTop + dy], [lx + lw + dx, lidTop + lidH + dy], [lx + lw, lidTop + lidH],
+  ];
+  const lidTopFace: Array<[number, number]> = [[lx, lidTop], [lx + lw, lidTop], [lx + lw + dx, lidTop + dy], [lx + dx, lidTop + dy]];
+
+  g = ctx.createLinearGradient(lx, 0, lx + lw, 0);
+  g.addColorStop(0, shade(sw.box, 0.16));
+  g.addColorStop(1, shade(sw.box, -0.12));
+  ctx.fillStyle = g;
+  poly(ctx, lidFront);
+  ctx.fill();
+  ctx.save();
+  poly(ctx, lidFront);
+  ctx.clip();
+  ctx.translate(lx, lidTop);
+  paintPattern(ctx, pattern, lw, lidH, patCol);
+  ctx.restore();
+
+  ctx.fillStyle = shade(sw.side, -0.12);
+  poly(ctx, lidSide);
   ctx.fill();
 
-  // Vertical & horizontal satin ribbons
-  ctx.fillStyle = sw.ribbon;
-  ctx.fillRect(bx + bw * 0.5 - 5.5, by - 10, 11, bh + 10);
-  ctx.fillRect(bx, by + bh * 0.42, bw, 9);
-
-  // Multi-loop 3D bow
-  const bowX = bx + bw * 0.5 + 1;
-  const bowY = by - 12;
-  ctx.fillStyle = sw.ribbon;
-  ctx.beginPath();
-  ctx.ellipse(bowX - 11, bowY - 4, 11, 6.5, -0.45, 0, Math.PI * 2);
-  ctx.ellipse(bowX + 11, bowY - 4, 11, 6.5, 0.45, 0, Math.PI * 2);
+  g = ctx.createLinearGradient(lx, lidTop + dy, lx + lw, lidTop);
+  g.addColorStop(0, shade(sw.box, 0.34));
+  g.addColorStop(1, shade(sw.box, 0.08));
+  ctx.fillStyle = g;
+  poly(ctx, lidTopFace);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(0,0,0,0.16)';
-  ctx.lineWidth = 1.5;
+  ctx.save();
+  poly(ctx, lidTopFace);
+  ctx.clip();
+  ctx.transform(1, 0, dx / dy, 1, lx + dx, lidTop + dy);
+  ctx.globalAlpha = 0.8;
+  paintPattern(ctx, pattern, lw + dx, -dy, patCol);
+  ctx.restore();
+
+  // Lid edge highlight
+  ctx.strokeStyle = shade(sw.box, 0.55, 0.7);
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(lx, lidTop + 0.7);
+  ctx.lineTo(lx + lw, lidTop + 0.7);
+  ctx.lineTo(lx + lw + dx, lidTop + dy + 0.7);
   ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(bowX, bowY - 2, 4.8, 0, Math.PI * 2);
+
+  // Lid ribbons (front band, side band, top cross) ----------------------
+  ctx.fillStyle = satin(ctx, rcx - rw / 2, 0, rcx + rw / 2, 0, sw.ribbon);
+  ctx.fillRect(rcx - rw / 2, lidTop, rw, lidH);
+  ctx.save();
+  poly(ctx, lidSide);
+  ctx.clip();
+  ctx.fillStyle = shade(sw.ribbon, -0.22);
+  poly(ctx, [
+    [lx + lw + dx * 0.5 - 6, lidTop + dy * 0.5 + 3], [lx + lw + dx * 0.5 + 6, lidTop + dy * 0.5 - 4],
+    [lx + lw + dx * 0.5 + 6, lidTop + lidH + dy * 0.5 - 4], [lx + lw + dx * 0.5 - 6, lidTop + lidH + dy * 0.5 + 3],
+  ]);
   ctx.fill();
+  ctx.restore();
+
+  // Top: band running front → back
+  const tA: Array<[number, number]> = [
+    [rcx - rw / 2, lidTop], [rcx + rw / 2, lidTop], [rcx + rw / 2 + dx, lidTop + dy], [rcx - rw / 2 + dx, lidTop + dy],
+  ];
+  ctx.fillStyle = satin(ctx, rcx - rw / 2, lidTop, rcx + rw / 2, lidTop, shade(sw.ribbon, 0.08));
+  poly(ctx, tA);
+  ctx.fill();
+  // Top: band running left → right (at mid-depth)
+  const md = 0.5;
+  const bandH = 0.36;
+  const p = (u: number, v: number): [number, number] => [lx + u + dx * v, lidTop + dy * v];
+  ctx.fillStyle = satin(ctx, 0, lidTop + dy * (md - bandH / 2), 0, lidTop + dy * (md + bandH / 2), shade(sw.ribbon, 0.06));
+  poly(ctx, [p(0, md - bandH / 2), p(lw, md - bandH / 2), p(lw, md + bandH / 2), p(0, md + bandH / 2)]);
+  ctx.fill();
+
+  // Bow -----------------------------------------------------------------
+  const [bx, by] = p(lw / 2, md);
+  const loop = (dir: -1 | 1) => {
+    const tipX = bx + dir * 44;
+    const tipY = by - 30;
+    ctx.beginPath();
+    ctx.moveTo(bx, by);
+    ctx.bezierCurveTo(bx + dir * 10, by - 40, tipX + dir * 2, tipY - 22, tipX + dir * 6, tipY + 2);
+    ctx.bezierCurveTo(tipX + dir * 8, tipY + 22, bx + dir * 22, by + 6, bx, by);
+    ctx.closePath();
+    const lg = ctx.createLinearGradient(bx, by - 36, tipX, by + 4);
+    lg.addColorStop(0, shade(sw.ribbon, 0.35));
+    lg.addColorStop(0.5, sw.ribbon);
+    lg.addColorStop(1, shade(sw.ribbon, -0.35));
+    ctx.fillStyle = lg;
+    ctx.fill();
+    ctx.strokeStyle = shade(sw.ribbon, -0.45, 0.55);
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    // inner fold (hollow of the loop)
+    ctx.beginPath();
+    ctx.moveTo(bx + dir * 6, by - 4);
+    ctx.bezierCurveTo(bx + dir * 14, by - 28, tipX - dir * 4, tipY - 10, tipX, tipY + 2);
+    ctx.bezierCurveTo(tipX - dir * 2, tipY + 10, bx + dir * 18, by - 2, bx + dir * 6, by - 4);
+    ctx.fillStyle = shade(sw.ribbon, -0.42, 0.75);
+    ctx.fill();
+    // specular streak
+    ctx.beginPath();
+    ctx.moveTo(bx + dir * 8, by - 16);
+    ctx.quadraticCurveTo(bx + dir * 20, by - 36, tipX - dir * 2, tipY - 12);
+    ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  };
+  const tail = (dir: -1 | 1) => {
+    ctx.beginPath();
+    ctx.moveTo(bx - 4 * dir, by);
+    ctx.bezierCurveTo(bx + dir * 10, by + 12, bx + dir * 22, by + 20, bx + dir * 30, by + 34);
+    ctx.lineTo(bx + dir * 22, by + 30);
+    ctx.lineTo(bx + dir * 18, by + 38);
+    ctx.bezierCurveTo(bx + dir * 12, by + 22, bx + dir * 4, by + 12, bx + 4 * dir, by + 2);
+    ctx.closePath();
+    ctx.fillStyle = shade(sw.ribbon, -0.15);
+    ctx.fill();
+    ctx.strokeStyle = shade(sw.ribbon, -0.45, 0.5);
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  };
+  tail(-1);
+  tail(1);
+  loop(-1);
+  loop(1);
+  const kg = ctx.createRadialGradient(bx - 3, by - 5, 1, bx, by - 2, 10);
+  kg.addColorStop(0, shade(sw.ribbon, 0.5));
+  kg.addColorStop(1, shade(sw.ribbon, -0.3));
+  ctx.fillStyle = kg;
+  ctx.beginPath();
+  ctx.ellipse(bx, by - 2, 9, 8, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Global soft light from upper-left -----------------------------------
+  ctx.globalCompositeOperation = 'source-atop';
+  g = ctx.createLinearGradient(20, 40, 170, 175);
+  g.addColorStop(0, 'rgba(255, 236, 200, 0.16)');
+  g.addColorStop(0.5, 'rgba(255, 236, 200, 0)');
+  g.addColorStop(1, 'rgba(0, 0, 20, 0.22)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, S, S);
+  ctx.globalCompositeOperation = 'source-over';
 }
 
+/** Mascot with volumetric key light, rim light and contact shadow. */
 export function drawMascot(canvas: HTMLCanvasElement, kind: 'teddy' | 'gingerbread'): void {
+  drawMascotBase(canvas, kind);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.save();
+  ctx.globalCompositeOperation = 'source-atop';
+  const key = ctx.createRadialGradient(46, 34, 4, 60, 64, 82);
+  key.addColorStop(0, 'rgba(255, 240, 210, 0.38)');
+  key.addColorStop(0.45, 'rgba(255, 240, 210, 0)');
+  key.addColorStop(1, 'rgba(20, 8, 2, 0.45)');
+  ctx.fillStyle = key;
+  ctx.fillRect(0, 0, 128, 128);
+  const rim = ctx.createLinearGradient(128, 0, 90, 0);
+  rim.addColorStop(0, 'rgba(255, 214, 150, 0.4)');
+  rim.addColorStop(1, 'rgba(255, 214, 150, 0)');
+  ctx.fillStyle = rim;
+  ctx.fillRect(0, 0, 128, 128);
+  ctx.restore();
+  ctx.save();
+  ctx.globalCompositeOperation = 'destination-over';
+  const sh = ctx.createRadialGradient(64, 120, 2, 64, 120, 44);
+  sh.addColorStop(0, 'rgba(0,0,0,0.45)');
+  sh.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = sh;
+  ctx.beginPath();
+  ctx.ellipse(64, 120, 44, 8, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawMascotBase(canvas: HTMLCanvasElement, kind: 'teddy' | 'gingerbread'): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   canvas.width = 128;
@@ -563,5 +871,21 @@ export function drawSurpriseToy(canvas: HTMLCanvasElement, toyId: string): void 
     }
   }
 
+  ctx.restore();
+
+  // Volumetric key light + rim so every toy reads as a 3D keepsake
+  ctx.save();
+  ctx.globalCompositeOperation = 'source-atop';
+  const key = ctx.createRadialGradient(s * 0.36, s * 0.3, 6, s * 0.5, s * 0.55, s * 0.62);
+  key.addColorStop(0, 'rgba(255, 244, 220, 0.42)');
+  key.addColorStop(0.42, 'rgba(255, 244, 220, 0)');
+  key.addColorStop(1, 'rgba(18, 6, 0, 0.5)');
+  ctx.fillStyle = key;
+  ctx.fillRect(0, 0, s, s);
+  const rim = ctx.createLinearGradient(s, 0, s * 0.7, 0);
+  rim.addColorStop(0, 'rgba(255, 214, 150, 0.35)');
+  rim.addColorStop(1, 'rgba(255, 214, 150, 0)');
+  ctx.fillStyle = rim;
+  ctx.fillRect(0, 0, s, s);
   ctx.restore();
 }
