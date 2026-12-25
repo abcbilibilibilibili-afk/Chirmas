@@ -547,7 +547,65 @@ function drawMascotBase(canvas: HTMLCanvasElement, kind: 'teddy' | 'gingerbread'
   ctx.fill();
 }
 
+/* Painted keepsake sprites (public/toys/<id>.webp, alpha WebP). */
+const PAINTED_TOYS = new Set([
+  'reindeer', 'gingerbread', 'snowglobe', 'nutcracker', 'bell', 'teddy',
+  'candycane', 'musicbox', 'castle', 'mittens', 'cocoa', 'snowflake',
+]);
+const toyImages = new Map<string, HTMLImageElement>();
+
+function loadToyImage(id: string): HTMLImageElement {
+  let img = toyImages.get(id);
+  if (!img) {
+    img = new Image();
+    img.decoding = 'async';
+    img.src = `./toys/${id}.webp`;
+    toyImages.set(id, img);
+  }
+  return img;
+}
+
+/** Warm the cache so the surprise reveal never flashes a placeholder. */
+export function preloadPaintedToys(): void {
+  PAINTED_TOYS.forEach((id) => loadToyImage(id));
+}
+
+function drawPaintedToy(canvas: HTMLCanvasElement, img: HTMLImageElement): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const s = 240;
+  canvas.width = s;
+  canvas.height = s;
+  ctx.clearRect(0, 0, s, s);
+  // soft contact glow beneath the keepsake
+  const g = ctx.createRadialGradient(s / 2, s * 0.86, 4, s / 2, s * 0.86, s * 0.36);
+  g.addColorStop(0, 'rgba(0, 0, 0, 0.35)');
+  g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.ellipse(s / 2, s * 0.88, s * 0.34, s * 0.06, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 12, 6, s - 24, s - 24);
+}
+
 export function drawSurpriseToy(canvas: HTMLCanvasElement, toyId: string): void {
+  if (PAINTED_TOYS.has(toyId)) {
+    const img = loadToyImage(toyId);
+    if (img.complete && img.naturalWidth > 0) {
+      drawPaintedToy(canvas, img);
+      return;
+    }
+    canvas.dataset.toy = toyId;
+    img.addEventListener('load', () => {
+      if (canvas.dataset.toy === toyId) drawPaintedToy(canvas, img);
+    }, { once: true });
+  }
+  canvas.dataset.toy = toyId;
+  drawProceduralToy(canvas, toyId);
+}
+
+function drawProceduralToy(canvas: HTMLCanvasElement, toyId: string): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   const s = 240;

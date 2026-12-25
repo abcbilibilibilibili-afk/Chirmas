@@ -5,6 +5,8 @@ import bg3Url from '../assets/scenes/bg3.webp';
 import bg4Url from '../assets/scenes/bg4.webp';
 import bg5Url from '../assets/scenes/bg5.webp';
 import bg6Url from '../assets/scenes/bg6.webp';
+import bg7Url from '../assets/scenes/bg7.webp';
+import bg8Url from '../assets/scenes/bg8.webp';
 
 export const SCENES: SceneMeta[] = [
   { id: 1, key: 'sceneSnowfall', kind: 'image', image: './scenes/1.webp', thumb: bg1Url, accent: '#9bc4f2' },
@@ -13,8 +15,8 @@ export const SCENES: SceneMeta[] = [
   { id: 4, key: 'sceneNightTrain', kind: 'image', image: './scenes/4.webp', thumb: bg4Url, accent: '#f2ca7e' },
   { id: 5, key: 'sceneLighthouse', kind: 'image', image: './scenes/5.webp', thumb: bg5Url, accent: '#ffd38a' },
   { id: 6, key: 'sceneCandyland', kind: 'image', image: './scenes/6.webp', thumb: bg6Url, accent: '#ffa7be' },
-  { id: 7, key: 'sceneCarousel', kind: 'canvas', accent: '#f7c572' },
-  { id: 8, key: 'sceneSnowCastle', kind: 'canvas', accent: '#b7dcff' },
+  { id: 7, key: 'sceneCarousel', kind: 'image', image: './scenes/7.webp', thumb: bg7Url, accent: '#f7c572' },
+  { id: 8, key: 'sceneSnowCastle', kind: 'image', image: './scenes/8.webp', thumb: bg8Url, accent: '#b7dcff' },
 ];
 
 export function getSceneById(id: number): SceneMeta {

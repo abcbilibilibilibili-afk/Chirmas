@@ -3,7 +3,9 @@ import { SCENES } from '../data/scenes';
 import { TREES } from '../data/trees';
 import { TOYS } from '../data/gifts';
 import { t } from '../data/i18n';
-import { drawSurpriseToy } from '../engine/giftSprites';
+import { drawSurpriseToy, preloadPaintedToys } from '../engine/giftSprites';
+
+preloadPaintedToys();
 import { renderQrCanvas } from '../engine/qrCode';
 import { renderSceneThumb } from '../engine/scenePainter';
 
